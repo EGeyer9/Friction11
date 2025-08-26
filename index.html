@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Inclined Plane — Static Friction Demo</title>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  body{font-family:Inter,Arial,sans-serif;margin:10px;color:#111;text-align:center}
+  .controls{margin:8px 0}
+  label{margin-right:8px}
+  input[type=number]{width:80px;padding:6px;border-radius:6px;border:1px solid #ccc}
+  button{padding:6px 10px;margin-left:6px;border-radius:6px;border:0;background:#2b7be4;color:#fff}
+  canvas{background:#fff;border:1px solid #ccc;border-radius:6px;display:block;margin:10px auto;max-width:100%}
+  .small{font-size:13px;color:#444;margin-top:6px}
+</style>
+</head>
+<body>
+
+<h2>Inclined Plane (static friction only)</h2>
+
+<div class="controls">
+  <label>μ (friction): <input id="mu" type="number" step="0.01" value="0.6" min="0"></label>
+  <button id="toggleFric">Friction: ON</button>
+  <button id="toggleFBD">FBD: ON</button>
+  <button id="reset">Reset</button>
+</div>
+
+<canvas id="cv" width="900" height="520"></canvas>
+
+<div class="small" id="info"></div>
+
+<script>
+/* ---------- Constants & fixed params ---------- */
+const canvas = document.getElementById('cv');
+const ctx = canvas.getContext('2d');
+
+const g = 9.81;          // gravity (m/s^2)
+const mass = 10.0;       // kg
+const angleDeg = 30.0;   // degrees
+const theta = angleDeg * Math.PI/180; // radians
+const boxSizeM = 0.30;   // meters
+const rampLengthM = 5.0; // meters
+const pixelsPerMeter = 100;
+
+/* ---------- UI state ---------- */
+let mu = parseFloat(document.getElementById('mu').value);
+let frictionOn = true;
+let showFBD = true;
+
+/* ---------- Geometry in canvas coords ---------- */
+const topLeftPx = { x: 120, y: 140 }; // ramp top anchor
+const Lpx = rampLengthM * pixelsPerMeter;
+
+// down-slope vector: ramp rises to right, block moves down toward ground
+const t_down = { x: Math.cos(theta), y: -Math.sin(theta) };
+
+// normal vector (outward above surface)
+let n = { x: t_down.y, y: -t_down.x };
+const nMag = Math.hypot(n.x, n.y);
+n.x /= nMag; n.y /= nMag;
+
+/* ---------- Simulation state ---------- */
+let s_m = 0.6;     // meters from ramp top
+let v = 0.0;       // m/s along slope
+let a = 0.0;       // m/s^2
+const boxHalfM = boxSizeM / 2;
+
+/* ---------- UI elements ---------- */
+const muEl = document.getElementById('mu');
+const infoEl = document.getElementById('info');
+const toggleFricBtn = document.getElementById('toggleFric');
+const toggleFbdBtn = document.getElementById('toggleFBD');
+const resetBtn = document.getElementById('reset');
+
+muEl.addEventListener('input', ()=> { mu = Math.max(0, parseFloat(muEl.value) || 0); });
+toggleFricBtn.addEventListener('click', ()=>{
+  frictionOn = !frictionOn;
+  toggleFricBtn.textContent = 'Friction: ' + (frictionOn? 'ON' : 'OFF');
+});
+toggleFbdBtn.addEventListener('click', ()=>{
+  showFBD = !showFBD;
+  toggleFbdBtn.textContent = 'FBD: ' + (showFBD? 'ON' : 'OFF');
+});
+resetBtn.addEventListener('click', init);
+
+/* ---------- Helpers ---------- */
+function topPx() { return { x: topLeftPx.x, y: topLeftPx.y }; }
+function rampBottomPx() { return { x: topLeftPx.x + t_down.x * Lpx, y: topLeftPx.y + t_down.y * Lpx }; }
+function posToCanvas(sMeters) {
+  const tx = topLeftPx.x + t_down.x * (sMeters * pixelsPerMeter);
+  const ty = topLeftPx.y + t_down.y * (sMeters * pixelsPerMeter);
+  const ox = tx + n.x * (boxHalfM * pixelsPerMeter);
+  const oy = ty + n.y * (boxHalfM * pixelsPerMeter);
+  return { x: ox, y: oy };
+}
+
+/* ---------- Draw functions ---------- */
+function drawRamp() {
+  const top = topPx();
+  const bottom = rampBottomPx();
+  const thicknessM = 0.9;
+  const thicknessPx = thicknessM * pixelsPerMeter;
+  const p0 = top;
+  const p1 = { x: top.x - n.x * thicknessPx, y: top.y - n.y * thicknessPx };
+  const p2 = { x: bottom.x - n.x * thicknessPx, y: bottom.y - n.y * thicknessPx };
+  const p3 = bottom;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(p0.x, p0.y);
+  ctx.lineTo(p1.x, p1.y);
+  ctx.lineTo(p2.x, p2.y);
+  ctx.lineTo(p3.x, p3.y);
+  ctx.closePath();
+  ctx.fillStyle = "#e6e6e6";
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "#ff9f1c";
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawBoxAtCanvas(posPx) {
+  const ang = Math.atan2(t_down.y, t_down.x);
+  ctx.save();
+  ctx.translate(posPx.x, posPx.y);
+  ctx.rotate(ang);
+  const sizePx = boxSizeM * pixelsPerMeter;
+  ctx.fillStyle = "#1f66ff";
+  ctx.fillRect(-sizePx/2, -sizePx/2, sizePx, sizePx);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "#072b5b";
+  ctx.strokeRect(-sizePx/2, -sizePx/2, sizePx, sizePx);
+  ctx.restore();
+}
+
+function drawBigArrow(x,y,dirX,dirY,pxLen,color,label,valStr) {
+  const x2 = x + dirX * pxLen;
+  const y2 = y + dirY * pxLen;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x,y);
+  ctx.lineTo(x2,y2);
+  ctx.stroke();
+  const ang = Math.atan2(y2-y, x2-x);
+  const ah = Math.max(10, Math.min(18, pxLen*0.08));
+  ctx.beginPath();
+  ctx.moveTo(x2,y2);
+  ctx.lineTo(x2 - ah*Math.cos(ang - Math.PI/7), y2 - ah*Math.sin(ang - Math.PI/7));
+  ctx.lineTo(x2 - ah*Math.cos(ang + Math.PI/7), y2 - ah*Math.sin(ang + Math.PI/7));
+  ctx.closePath();
+  ctx.fill();
+  ctx.font = '14px Arial';
+  ctx.fillStyle = '#111';
+  ctx.fillText(label + (valStr? ' ' + valStr: ''), x2 + 8, y2 + 8);
+  ctx.restore();
+}
+
+/* ---------- Physics ---------- */
+function physicsStep(dt) {
+  const mg = mass * g;
+  const F_down = mg * Math.sin(theta);
+  const N = mg * Math.cos(theta);
+  const F_f_max = mu * N;
+
+  if (frictionOn) {
+    if (Math.abs(F_down) <= F_f_max + 1e-9 && Math.abs(v) < 1e-6) {
+      a = 0; v = 0;
+      return { mg, F_down, N, F_f_max, netF: 0, state: 'static (stays)' };
+    } else {
+      const friction = F_f_max;
+      const netF = F_down - friction;
+      a = netF / mass;
+      v += a * dt;
+      s_m += v * dt;
+      return { mg, F_down, N, F_f_max, netF, state: 'sliding' };
+    }
+  } else {
+    const netF = F_down;
+    a = netF / mass;
+    v += a * dt;
+    s_m += v * dt;
+    return { mg, F_down, N, F_f_max:0, netF, state: 'no friction' };
+  }
+}
+
+/* ---------- Main loop ---------- */
+let lastT = null;
+function renderLoop(ts) {
+  if (!lastT) lastT = ts;
+  const dt = Math.min(0.03, (ts - lastT)/1000);
+  lastT = ts;
+
+  const forces = physicsStep(dt);
+  s_m = Math.max(0, Math.min(rampLengthM - 0.001, s_m));
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  drawRamp();
+  const pos = posToCanvas(s_m);
+  drawBoxAtCanvas(pos);
+
+  if (showFBD) {
+    const maxForce = Math.max(1, Math.abs(forces.mg), Math.abs(forces.N), Math.abs(forces.F_f_max || 0));
+    const scale = 120 / maxForce;
+    const offsetFromBox = 28;
+    const arrowOrigin = { x: pos.x + offsetFromBox, y: pos.y - offsetFromBox };
+    drawBigArrow(arrowOrigin.x, arrowOrigin.y, 0, 1, forces.mg * scale, 'red', 'mg (' + forces.mg.toFixed(1) + ' N)');
+    drawBigArrow(arrowOrigin.x, arrowOrigin.y, n.x, n.y, forces.N * scale, 'green', 'N (' + forces.N.toFixed(1) + ' N)');
+    let fMag = frictionOn ? forces.F_f_max : 0;
+    const dirUp = { x: -t_down.x, y: -t_down.y };
+    if (fMag > 0) drawBigArrow(arrowOrigin.x - 20, arrowOrigin.y + 10, dirUp.x, dirUp.y, fMag * scale, 'orange', 'f_max (' + fMag.toFixed(2) + ' N)');
+    else if (!frictionOn) { ctx.font = '13px Arial'; ctx.fillStyle = '#333'; ctx.fillText('f = 0 (friction off)', arrowOrigin.x - 44, arrowOrigin.y + 44); }
+    const netF = forces.netF || 0;
+    if (Math.abs(netF) > 0.1) drawBigArrow(arrowOrigin.x + 12, arrowOrigin.y + 48, t_down.x, t_down.y, Math.sign(netF)*Math.abs(netF) * scale, '#111', 'F_net (' + netF.toFixed(2) + ' N)');
+  }
+
+  ctx.font = '14px Arial'; ctx.fillStyle = '#111';
+  ctx.fillText(`Mass = ${mass.toFixed(2)} kg`, 680, 40);
+  ctx.fillText(`Angle = ${angleDeg.toFixed(1)}°`, 680, 64);
+  ctx.fillText(`μ = ${mu.toFixed(2)}  (editable)`, 680, 88);
+  infoEl.textContent = `s = ${s_m.toFixed(3)} m  |  v = ${v.toFixed(3)} m/s  |  a = ${a.toFixed(3)} m/s²  |  State: ${forces.state}`;
+
+  requestAnimationFrame(renderLoop);
+}
+
+/* ---------- Initialization ---------- */
+function init(){
+  s_m = 0.6; v = 0; a = 0;
+  mu = Math.max(0, parseFloat(muEl.value) || mu);
+  toggleFricBtn.textContent = 'Friction: ' + (frictionOn ? 'ON' : 'OFF');
+  toggleFbdBtn.textContent = 'FBD: ' + (showFBD ? 'ON' : 'OFF');
+}
+init();
+requestAnimationFrame(renderLoop);
+</script>
+</body>
+</html>
